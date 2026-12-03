@@ -3,6 +3,7 @@ from jarvis.domain.work_item import (
     Kind,
     Status,
     WorkItem,
+    apply_changes,
 )
 
 __all__ = [
@@ -10,4 +11,5 @@ __all__ = [
     "Kind",
     "Status",
     "WorkItem",
+    "apply_changes",
 ]

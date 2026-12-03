@@ -9,11 +9,15 @@ from jarvis.domain import Kind, Status, WorkItem
 from jarvis.storage.dynamodb import (
     PersistenceError,
     WorkItemAlreadyExists,
+    WorkItemChanged,
+    WorkItemNotFound,
     create_table,
 )
-from jarvis.storage.mapping import to_item, from_item, partition_key
+from jarvis.storage.mapping import to_item, from_item, partition_key, sort_key
 
-_ALREADY_EXISTS = "ConditionalCheckFailedException"
+# DynamoDB's answer when a ConditionExpression does not hold: an existing key on
+# create, an item that moved since it was read on update.
+_CONDITION_FAILED = "ConditionalCheckFailedException"
 
 
 class WorkItemRepository:
@@ -39,7 +43,7 @@ class WorkItemRepository:
                 ),
             )
         except ClientError as error:
-            if error.response["Error"]["Code"] == _ALREADY_EXISTS:
+            if error.response["Error"]["Code"] == _CONDITION_FAILED:
                 raise WorkItemAlreadyExists(item.id) from error
 
             raise PersistenceError(f"Could not store work item {item.id}") from error
@@ -51,6 +55,67 @@ class WorkItemRepository:
 
         return item
 
+    def get(self, user_id: str, item_id: str) -> WorkItem:
+        """Return one of the user's work items by id.
+
+        Raises:
+            WorkItemNotFound: If that user has no item with this id. Another
+                user's item with the same id is not found either: the key
+                starts with the caller's partition.
+            PersistenceError: If DynamoDB cannot complete the read.
+        """
+        try:
+            response = self._table.get_item(
+                Key={"pk": partition_key(user_id), "sk": sort_key(item_id)},
+                # Read what was just written, as list_for_user does.
+                ConsistentRead=True,
+            )
+        except (ClientError, BotoCoreError) as error:
+            raise PersistenceError(f"Could not read work item {item_id}") from error
+
+        if "Item" not in response:
+            raise WorkItemNotFound(item_id)
+
+        return from_item(response["Item"])
+
+    def update(self, user_id: str, before: WorkItem, after: WorkItem) -> WorkItem:
+        """Replace `before` with `after`, unless the stored item moved meanwhile.
+
+        The whole item is written rather than the changed attributes, so the
+        status index keys are recomputed by to_item. A partial UpdateItem that
+        changed status without them would leave done work listed as open.
+
+        updated_at serves as the version: the write only lands if the stored
+        item still carries the updated_at that was read. A model can fire two
+        calls at the same item in one turn, and without this the second would
+        silently undo the first.
+
+        Raises:
+            ValueError: If `before` and `after` are not the same item.
+            WorkItemChanged: If the stored item no longer matches `before`, or
+                no longer exists.
+            PersistenceError: If the write fails for any other reason.
+        """
+        if before.id != after.id:
+            raise ValueError("before and after must be the same work item")
+
+        try:
+            self._table.put_item(
+                Item=to_item(user_id, after),
+                ConditionExpression="attribute_exists(pk) AND updated_at = :expected",
+                ExpressionAttributeValues={
+                    ":expected": to_item(user_id, before)["updated_at"],
+                },
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] == _CONDITION_FAILED:
+                raise WorkItemChanged(after.id) from error
+
+            raise PersistenceError(f"Could not update work item {after.id}") from error
+        except BotoCoreError as error:
+            raise PersistenceError(f"Could not update work item {after.id}") from error
+
+        return after
 
     def list_for_user(self, user_id: str, kind: Kind | None = None, statuses: set[Status] | None = None) -> list[WorkItem]:
         """Return the user's work items matching the optional filters.
