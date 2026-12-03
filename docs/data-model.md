@@ -422,12 +422,15 @@ as strings and Python's default `isoformat()` drops microseconds when they are
 zero, producing two widths and therefore two orderings for one instant. Dates
 are `YYYY-MM-DD`.
 
-**Concurrent updates are not handled yet**, and will need to be. The caller is
-a language model that can fire two tool calls at the same item in one turn, so
-last-write-wins would drop one silently. The answer is a `version` attribute
-asserted by a `ConditionExpression` on every write — deliberately not written
-down as though it existed, because nothing updates an item today and an
-unimplemented promise in a data model is worse than an absent one.
+**Concurrent updates are rejected, not merged.** The caller is a language model
+that can fire two tool calls at the same item in one turn, so last-write-wins
+would drop one silently. Every update writes the whole item with a
+`ConditionExpression` asserting that the stored `updated_at` is still the one
+that was read; if it moved, the write fails and the model is told to read again.
+`updated_at` serves as the version because every change already sets it, so no
+attribute was added. It is not a counter: a stale write would only land if the
+clock produced the exact stored microsecond again. If that ever matters, a
+`version` number asserted the same way replaces it without changing the flow.
 
 **`entity`** costs a few bytes and is what lets a backfill, a stream consumer or
 a person reading the console tell what they are looking at without parsing a

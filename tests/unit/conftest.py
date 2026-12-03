@@ -26,6 +26,23 @@ class FakeTable:
         # Tests can configure the pages returned by successive query calls.
         self.query_pages: list[dict[str, Any]] = []
 
+        # Items that get_item can find, keyed by (pk, sk).
+        self.get_calls: list[dict[str, Any]] = []
+        self.stored: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def get_item(self, **kwargs: Any) -> dict[str, Any]:
+        """Return the stored item for the key, or no Item as DynamoDB does."""
+        self.get_calls.append(kwargs)
+
+        if self.error:
+            raise self.error
+
+        key = (kwargs["Key"]["pk"], kwargs["Key"]["sk"])
+        if key in self.stored:
+            return {"Item": self.stored[key]}
+
+        return {}
+
     def put_item(self, **kwargs: Any) -> None:
         """Record a write request and optionally simulate a failure."""
         self.calls.append(kwargs)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from enum import StrEnum
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -103,3 +104,45 @@ class WorkItem(BaseModel):
     # reads it. Estimates can be analysed at any time; a completion that was
     # never written down cannot be recovered.
     completed_at: datetime | None = None
+
+
+# Written by Jarvis, never by a caller: identity, and the timestamps that record
+# what happened. completed_at follows from status changes below.
+_SYSTEM_FIELDS = frozenset({"id", "created_at", "updated_at", "completed_at"})
+
+
+def apply_changes(item: WorkItem, changes: dict[str, Any]) -> WorkItem:
+    """Return a new work item with the changes applied, validated as a whole.
+
+    A key in `changes` mapped to None clears that field; a key that is absent
+    keeps its value. The caller has to know which fields were sent, not just
+    their values, which is why this takes a dict rather than keyword defaults.
+
+    Raises:
+        ValueError: If a change touches a field only Jarvis may write, or makes
+            the item its own parent.
+        pydantic.ValidationError: If the result is not a valid work item.
+    """
+    forbidden = _SYSTEM_FIELDS & changes.keys()
+    if forbidden:
+        raise ValueError(f"Cannot change {', '.join(sorted(forbidden))}")
+
+    if changes.get("parent_id") == item.id:
+        raise ValueError("A work item cannot be its own parent")
+
+    moment = now()
+    updated = item.model_dump() | changes | {"updated_at": moment}
+
+    # Validated again from scratch: model_copy(update=...) skips validation, and
+    # this dict comes from a language model.
+    result = WorkItem.model_validate(updated)
+
+    # Completion is recorded once, when the item becomes done, so later edits to
+    # finished work do not move it. Leaving done in any direction clears it: an
+    # item that is not done was not completed.
+    if result.status is not Status.DONE:
+        result.completed_at = None
+    elif item.status is not Status.DONE:
+        result.completed_at = moment
+
+    return result

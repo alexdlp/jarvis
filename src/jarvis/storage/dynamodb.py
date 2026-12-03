@@ -24,3 +24,11 @@ def create_table():
         KeyError: If JARVIS_TABLE_NAME is not set.
     """
     return boto3.resource("dynamodb").Table(os.environ["JARVIS_TABLE_NAME"])
+
+
+class WorkItemNotFound(LookupError):
+    """Raised when the user has no work item with the requested id."""
+
+
+class WorkItemChanged(PersistenceError):
+    """Raised when an item changed between being read and being written back."""
