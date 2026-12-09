@@ -26,6 +26,10 @@ class FakeTable:
         # Tests can configure the pages returned by successive query calls.
         self.query_pages: list[dict[str, Any]] = []
 
+        # Tests can configure the response returned by get_item.
+        self.get_calls: list[dict[str, Any]] = []
+        self.get_response: dict[str, Any] = {}
+
     def put_item(self, **kwargs: Any) -> None:
         """Record a write request and optionally simulate a failure."""
         self.calls.append(kwargs)
@@ -44,6 +48,15 @@ class FakeTable:
             return self.query_pages.pop(0)
 
         return {"Items": []}
+
+    def get_item(self, **kwargs: Any) -> dict[str, Any]:
+        """Record a read request and return the configured response."""
+        self.get_calls.append(kwargs)
+
+        if self.error:
+            raise self.error
+
+        return self.get_response
 
 
 @pytest.fixture

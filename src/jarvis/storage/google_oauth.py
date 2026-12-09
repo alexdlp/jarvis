@@ -140,3 +140,28 @@ def save_google_credentials(
         raise PersistenceError(
             "Could not store the Google credentials"
         ) from error
+
+
+def has_google_credentials(user_id: str) -> bool:
+    """Tell wether the user already has a stored Google connection."""
+
+    # Reference this deployment's existing DynamoDB table.
+    table = create_table()
+
+    try:
+        response = table.get_item(
+            Key={
+                "pk": f"U#{user_id}",
+                "sk": "INT#google",
+            },
+            ProjectionExpression="pk",
+        )
+
+    except (BotoCoreError, ClientError) as error:
+        # Keep the original AWS error available for debugging.
+        raise PersistenceError(
+            "Could not check for existing Google credentials"
+        ) from error
+
+    # Return wether the user has a stored connection without revealing any details.
+    return "Item" in response
